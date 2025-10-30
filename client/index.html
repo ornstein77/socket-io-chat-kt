@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+      <meta charset="UTF-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <title>Socket Chat</title>
+      <style>
+            .user-item { margin: 5px 0; padding: 5px;}
+            .user-id { font-size: 0.8em; color: #666; }
+            .message { margin: 5px 0; padding: 5px; }
+      </style>
+</head>
+<body>
+      <div>
+            <input type="text" id="userIdInput" placeholder="Введите ваш ID">
+            <input type="text" id="name" placeholder="Введите ваше имя">
+            <input type="text" id="userRoomInput" placeholder="Введите комнату">
+
+            <button id="loginButton">Войти</button>
+            <button id="joinRoomButton" style="display: none;">Присоединиться к комнате</button>
+            <button id="logoutButton" style="display: none;">Выйти</button>
+            <div id="status"></div>
+      </div>
+
+      <div id="roomInfo" style="display: none;">
+            <h3>Комната: <span id="currentRoom"></span></h3>
+            <div id="myInfo"></div>
+            <div id="roomUsers"></div>
+            
+            <div>
+                  <input type="text" id="roomMessageInput" placeholder="Введите сообщение для комнаты">
+                  <button id="sendRoomMessage">Отправить сообщение в комнату</button>
+            </div>
+
+            <div>
+                  <input type="text" id="privateMessageInput" placeholder="Личное сообщение">
+                  <input type="text" id="targetUserId" placeholder="ID получателя">
+                  <button id="sendPrivateMessage">Отправить лично</button>
+            </div>
+
+            <div>
+                  <input type="text" id="broadcastMessageInput" placeholder="Сообщение для всех">
+                  <button id="sendBroadcast">Отправить всем</button>
+            </div>
+            
+            <div id="roomMessages" style="height: 300px; overflow-y: auto; border: 1px solid #ccc; padding: 10px;"></div>
+      </div>
+      <div id="onlineCount"></div>
+
+<script src="https://cdn.socket.io/4.6.0/socket.io.min.js"></script>
+<script>
+      let socket = null
+      let currentRoom = null
+      let currentUser = null
+
+      function addRoomMessage(message, type = 'normal') {
+            const messagesDiv = document.getElementById('roomMessages')
+            const messageElement = document.createElement('div')
+            messageElement.className = `message ${type === 'private' ? 'private-message' : ''} ${type === 'broadcast' ? 'broadcast-message' : ''}`
+            messageElement.textContent = `[${new Date().toLocaleTimeString()}] ${message}`
+            messagesDiv.appendChild(messageElement)
+            messagesDiv.scrollTop = messagesDiv.scrollHeight
+      }
+
+      function updateUserList(users) {
+            const usersDiv = document.getElementById('roomUsers')
+            usersDiv.innerHTML = '<strong>Участники комнаты:</strong>'
+            
+            users.forEach(user => {
+            const userElement = document.createElement('div')
+            userElement.className = 'user-item'
+            userElement.innerHTML = `<strong>${user.name}</strong><div class="user-id">ID: ${user.id}</div>`
+            usersDiv.appendChild(userElement)
+            });
+      }
+
+      function showElement(id) {
+            document.getElementById(id).style.display = 'block'
+      }
+
+      function hideElement(id) {
+            document.getElementById(id).style.display = 'none'
+      }
+
+      document.getElementById('loginButton').onclick = function() {
+            const userId = document.getElementById('userIdInput').value.trim()
+            const roomId = document.getElementById('userRoomInput').value.trim()
+            const name = document.getElementById('name').value.trim()
+
+            if (!userId || !name) {
+                  document.getElementById('status').innerText = "Введите свой ID и имя!"
+                  return;
+            }
+            
+            document.getElementById('status').innerText = "Подключение..."
+            
+            socket = io('http://localhost:3000');
+            
+            socket.on('connect', function() {
+                  document.getElementById('status').innerText = "Успешно! Ваш ID: " + userId
+                  currentUser = { userId, name, room: roomId }
+                  socket.emit('login', {
+                        userId: userId,
+                        name: name,
+                        room: roomId
+                  });
+                  
+                  showElement('joinRoomButton')
+                  showElement('logoutButton')
+                  hideElement('loginButton')
+            });
+
+            document.getElementById('joinRoomButton').onclick = function() {
+                  const userId = document.getElementById('userIdInput').value.trim()
+                  const roomId = document.getElementById('userRoomInput').value.trim()
+                  const name = document.getElementById('name').value.trim()
+
+                  if (!userId || !roomId || !name) {
+                        document.getElementById('status').innerText = "Заполните все поля!"
+                        return;
+                  }
+
+                  if (!socket || !socket.connected) {
+                        document.getElementById('status').innerText = "Соединение не установлено!"
+                        return;
+                  }
+
+                  socket.emit('joinRoom', {
+                        userId: userId,
+                        name: name,
+                        room: roomId
+                  });
+            };
+
+            document.getElementById('logoutButton').onclick = function() {
+                  const userId = document.getElementById('userIdInput').value.trim()
+                  if (socket && userId) {
+                        socket.emit('logout', userId);
+                  }
+            };
+
+            document.getElementById('sendRoomMessage').onclick = function() {
+                  const message = document.getElementById('roomMessageInput').value.trim()
+                  if (!message || !currentRoom || !currentUser) {
+                        alert("Введите сообщение и убедитесь, что вы в комнате!")
+                        return;
+                  }
+
+                  socket.emit('send-to-room', {
+                        room: currentRoom,
+                        message: message,
+                        userName: currentUser.name
+                  });
+
+                  document.getElementById('roomMessageInput').value = ''
+            };
+
+            document.getElementById('sendPrivateMessage').onclick = function() {
+                  const message = document.getElementById('privateMessageInput').value.trim()
+                  const targetUserId = document.getElementById('targetUserId').value.trim()
+                  
+                  if (!message || !targetUserId) {
+                        alert("Введите сообщение и ID ")
+                        return;
+                  }
+                  
+                  if (targetUserId === currentUser.userId) {
+                        alert("Нельзя отправлять сообщения самому себе!")
+                        return;
+                  }
+                  
+                  socket.emit('private-message', {
+                        toUserId: targetUserId,
+                        message: message
+                  });
+                  
+                  document.getElementById('privateMessageInput').value = ''
+                  document.getElementById('targetUserId').value = ''
+            };
+
+            document.getElementById('sendBroadcast').onclick = function() {
+                  const message = document.getElementById('broadcastMessageInput').value.trim()
+                  
+                  if (!message || !currentUser) {
+                        alert("Введите сообщение!")
+                        return;
+                  }
+                  
+                  socket.emit('broadcast-message', {
+                        message: message,
+                        userName: currentUser.name
+                  });
+                  
+                  document.getElementById('broadcastMessageInput').value = ''
+            };
+
+            socket.on('login-success', function(data) {
+                  document.getElementById('status').innerText = `Добро пожаловать, ${data.user.name}!`
+            });
+
+            socket.on('room-joined', function(data) {
+                  currentRoom = data.room
+                  document.getElementById('currentRoom').textContent = data.room
+                  document.getElementById('status').innerText = data.message
+                  showElement('roomInfo')
+                  updateUserList(data.users)
+            });
+
+            socket.on('user-joined-room', function(data) {
+                  addRoomMessage(`${data.user.name} присоединился к комнате`)
+                  socket.emit('get-room-users', currentRoom)
+            });
+
+            socket.on('user-left-room', function(data) {
+                  addRoomMessage(`${data.user.name} покинул комнату`)
+                  socket.emit('get-room-users', currentRoom)
+            });
+
+            socket.on('room-message', function(data) {
+                  addRoomMessage(`${data.userName}: ${data.message}`)
+            });
+
+            socket.on('private-message-received', function(data) {
+                  addRoomMessage(`лично от ${data.fromUserName} (${data.fromUserId}): ${data.message}`, 'private')
+            });
+
+            socket.on('private-message-sent', function(data) {
+                  addRoomMessage(`Вы отправили лично пользователю ${data.toUserName} (${data.toUserId}): ${data.message}`, 'private')
+            });
+
+            socket.on('private-message-error', function(data) {
+                  alert(`Ошибка: ${data.error}`)
+                  addRoomMessage(`Ошибка: ${data.error}`)
+            });
+
+            socket.on('broadcast-message-received', function(data) {
+                  addRoomMessage(`всем от ${data.userName}: ${data.message}`, 'broadcast')
+            });
+
+            socket.on('room-users', function(data) {
+                  updateUserList(data.users)
+            });
+
+            socket.on('onlineCountUpdate', function(data) {
+                  document.getElementById('onlineCount').innerText = `Онлайн пользователей: ${data.count}`
+            });
+
+            socket.on('logout-success', function(data) {
+                  document.getElementById('status').innerText = data.message;
+                  hideElement('joinRoomButton')
+                  hideElement('logoutButton')
+                  hideElement('roomInfo')
+                  showElement('loginButton')
+                  currentRoom = null;
+                  currentUser = null;
+            });
+
+            socket.on('error', function(error) {
+                  document.getElementById('status').innerText = `Ошибка: ${error}`
+            });
+      }
+</script>
+</body>
+</html>
